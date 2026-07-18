@@ -70,6 +70,27 @@ void main() {
       );
     });
 
+    test('converts Unicode operators to LaTeX commands', () {
+      expect(sanitizeLatex('a×b'), r'a\times b');
+      expect(sanitizeLatex('a÷b'), r'a\div b');
+      expect(sanitizeLatex('a≤b'), r'a\le b');
+      expect(sanitizeLatex('a≥b'), r'a\ge b');
+      expect(sanitizeLatex('a≠b'), r'a\ne b');
+    });
+
+    test('converts Unicode Greek and symbols', () {
+      expect(sanitizeLatex('πr'), r'\pi r');
+      expect(sanitizeLatex('∑x'), r'\sum x');
+      expect(sanitizeLatex('√2'), r'\surd 2');
+      expect(sanitizeLatex('a→b'), r'a\to b');
+    });
+
+    test('keeps a trailing space so commands do not merge', () {
+      // Without the space this would become the unknown command \pir.
+      expect(sanitizeLatex('πr'), r'\pi r');
+      expect(sanitizeLatex('πradius'), r'\pi radius');
+    });
+
     test('handles a full malformed formula', () {
       const input =
           r'\frac{{\text{0}\text{٫}\overline{\text{3}}-\text{0}\text{٫}\text{5}}}'
@@ -107,6 +128,14 @@ void main() {
         options: const LatexSanitizeOptions(balanceBraces: false),
       );
       expect(out, r'{a');
+    });
+
+    test('can disable Unicode math conversion only', () {
+      final out = sanitizeLatex(
+        'π×r',
+        options: const LatexSanitizeOptions(convertUnicodeMath: false),
+      );
+      expect(out, 'π×r');
     });
   });
 }

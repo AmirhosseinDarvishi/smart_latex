@@ -14,6 +14,8 @@
 /// ```
 library smart_latex;
 
+export 'src/latex_export.dart' show captureLatexPng;
 export 'src/latex_text.dart' show SmartLatexText, LatexErrorBuilder;
-export 'src/smart_math.dart' show SmartMath;
 export 'src/sanitizer.dart' show sanitizeLatex, LatexSanitizeOptions;
+export 'src/smart_math.dart' show SmartMath;
+export 'src/speech.dart' show latexToSpeech;
