@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:smart_latex/smart_latex.dart';
 
@@ -41,6 +43,27 @@ class _HomePage extends StatelessWidget {
         style: bodyStyle,
       ),
 
+      // Unicode math symbols typed directly are converted to LaTeX.
+      SmartLatexText(r'Circle area: $A = π × r²$', style: bodyStyle),
+
+      // Currency is kept as plain text, not parsed as a $...$ math span.
+      SmartLatexText('Subtotal \$5, tax \$1, total \$6.', style: bodyStyle),
+
+      // Long-press a formula to copy its LaTeX source.
+      Builder(
+        builder: (context) => SmartLatexText(
+          r'Long-press to copy: $a^2 + b^2 = c^2$',
+          style: bodyStyle,
+          copyableMath: true,
+          onMathCopied: (tex) => ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Copied: $tex')),
+          ),
+        ),
+      ),
+
+      // Export a rendered formula to a PNG.
+      const _ExportDemo(),
+
       // Malformed input: Persian digits + double backslash + \text wrappers.
       SmartLatexText(
         r'حاصل عبارت $\frac{{\text{0}\text{٫}\overline{\text{3}}-\text{0}\text{٫}\text{5}}}'
@@ -65,6 +88,44 @@ class _HomePage extends StatelessWidget {
         separatorBuilder: (_, __) => const Divider(height: 32),
         itemBuilder: (_, i) => items[i],
       ),
+    );
+  }
+}
+
+/// Renders a formula and exports it to a PNG via [captureLatexPng].
+class _ExportDemo extends StatefulWidget {
+  const _ExportDemo();
+
+  @override
+  State<_ExportDemo> createState() => _ExportDemoState();
+}
+
+class _ExportDemoState extends State<_ExportDemo> {
+  final GlobalKey _key = GlobalKey();
+  Uint8List? _png;
+
+  Future<void> _export() async {
+    final bytes = await captureLatexPng(_key);
+    if (mounted) setState(() => _png = bytes);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SmartMath(r'\oint_C \vec{F} \cdot d\vec{r}', boundaryKey: _key),
+        const SizedBox(height: 8),
+        FilledButton.tonal(
+          onPressed: _export,
+          child: const Text('Export to PNG'),
+        ),
+        if (_png != null) ...[
+          const SizedBox(height: 8),
+          const Text('Exported image:'),
+          Image.memory(_png!, height: 48),
+        ],
+      ],
     );
   }
 }

@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'math/flutter_math.dart';
 import 'sanitizer.dart';
+import 'speech.dart';
 
 /// Builds the fallback widget shown when a LaTeX segment fails to render.
 ///
@@ -48,11 +50,14 @@ class SmartLatexText extends StatelessWidget {
     this.overflow = TextOverflow.clip,
     this.textScaler,
     this.hideTrailingIncompleteMath = false,
+    this.detectCurrency = true,
     this.selectable = false,
     this.sanitize = true,
     this.sanitizeOptions = const LatexSanitizeOptions(),
     this.errorBuilder,
     this.scrollDisplayMath = true,
+    this.copyableMath = false,
+    this.onMathCopied,
   });
 
   /// The source string. May contain plain text, inline math and display math.
@@ -87,6 +92,18 @@ class SmartLatexText extends StatelessWidget {
   /// text. Useful while streaming or animating text character by character.
   final bool hideTrailingIncompleteMath;
 
+  /// Avoid treating currency amounts as math when using single-`$` delimiters.
+  ///
+  /// Plain text such as `it costs $5 and $10` would otherwise be parsed as a
+  /// math span (`5 and `). When enabled (the default), a single-`$` pair is
+  /// only treated as math when it looks like math: the opening `$` is followed
+  /// by a non-space, the closing `$` is preceded by a non-space, and the
+  /// closing `$` is not directly followed by a digit. The unambiguous
+  /// delimiters (`$$`, `\(`, `\[`) are always treated as math.
+  ///
+  /// Set to `false` to treat every `$...$` pair as math regardless of content.
+  final bool detectCurrency;
+
   /// Make the rendered text selectable. Note: math segments are never
   /// selectable; only the plain-text runs are.
   final bool selectable;
@@ -106,6 +123,14 @@ class SmartLatexText extends StatelessWidget {
   /// overflow. Set to `false` to let them clip / shrink instead.
   final bool scrollDisplayMath;
 
+  /// Copy a formula's (sanitized) LaTeX source to the clipboard when the user
+  /// long-presses it. Plain-text runs are unaffected.
+  final bool copyableMath;
+
+  /// Called with the copied source after a [copyableMath] long-press copy, e.g.
+  /// to show a confirmation. Has no effect unless [copyableMath] is `true`.
+  final ValueChanged<String>? onMathCopied;
+
   @override
   Widget build(BuildContext context) {
     final effectiveStyle = DefaultTextStyle.of(context).style.merge(style);
@@ -113,6 +138,7 @@ class SmartLatexText extends StatelessWidget {
     final segments = _LatexParser.parse(
       text,
       hideTrailingIncompleteMath: hideTrailingIncompleteMath,
+      detectCurrency: detectCurrency,
       sanitize: sanitize,
       sanitizeOptions: sanitizeOptions,
     );
@@ -154,6 +180,27 @@ class SmartLatexText extends StatelessWidget {
   // Only fontSize and color reach the math renderer. See class docs.
   TextStyle _mathStyle(TextStyle s) =>
       TextStyle(fontSize: s.fontSize, color: s.color);
+
+  // Adds an accessible label and, when enabled, long-press-to-copy to a
+  // rendered math widget.
+  Widget _wrapMath(_Segment seg, Widget child) {
+    Widget wrapped = Semantics(
+      container: true,
+      label: latexToSpeech(seg.content),
+      child: ExcludeSemantics(child: child),
+    );
+    if (copyableMath) {
+      wrapped = GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onLongPress: () {
+          Clipboard.setData(ClipboardData(text: seg.content));
+          onMathCopied?.call(seg.content);
+        },
+        child: wrapped,
+      );
+    }
+    return wrapped;
+  }
 
   List<Widget> _buildBlocks(
     BuildContext context,
@@ -197,20 +244,23 @@ class SmartLatexText extends StatelessWidget {
             if (seg.isMath)
               WidgetSpan(
                 alignment: PlaceholderAlignment.middle,
-                child: Directionality(
-                  textDirection: TextDirection.ltr,
-                  // UnconstrainedBox removes the minimum-height constraint that
-                  // Text.rich imposes on WidgetSpan children; without it, a
-                  // small glyph (e.g. a bare parenthesis) can violate
-                  // flutter_math_fork's internal size assertions.
-                  child: UnconstrainedBox(
-                    child: Math.tex(
-                      seg.content,
-                      mathStyle: MathStyle.text,
-                      textScaleFactor: scaler.scale(1),
-                      textStyle: mathStyle,
-                      onErrorFallback: (_) =>
-                          _fallback(context, seg, style),
+                child: _wrapMath(
+                  seg,
+                  Directionality(
+                    textDirection: TextDirection.ltr,
+                    // UnconstrainedBox removes the minimum-height constraint
+                    // that Text.rich imposes on WidgetSpan children; without it,
+                    // a small glyph (e.g. a bare parenthesis) can violate
+                    // flutter_math_fork's internal size assertions.
+                    child: UnconstrainedBox(
+                      child: Math.tex(
+                        seg.content,
+                        mathStyle: MathStyle.text,
+                        textScaleFactor: scaler.scale(1),
+                        textStyle: mathStyle,
+                        onErrorFallback: (_) =>
+                            _fallback(context, seg, style),
+                      ),
                     ),
                   ),
                 ),
@@ -245,14 +295,17 @@ class SmartLatexText extends StatelessWidget {
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Align(
         alignment: Alignment.center,
-        child: Directionality(
-          textDirection: TextDirection.ltr,
-          child: scrollDisplayMath
-              ? SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: math,
-                )
-              : math,
+        child: _wrapMath(
+          seg,
+          Directionality(
+            textDirection: TextDirection.ltr,
+            child: scrollDisplayMath
+                ? SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: math,
+                  )
+                : math,
+          ),
         ),
       ),
     );
@@ -307,12 +360,17 @@ class _Delim {
   final bool isDisplay;
 
   int get contentStart => start + open.length;
+
+  /// Whether this is a bare single-`$` delimiter (the only ambiguous one that
+  /// the currency heuristic applies to).
+  bool get isSingleDollar => open == r'$';
 }
 
 class _LatexParser {
   static List<_Segment> parse(
     String src, {
     required bool hideTrailingIncompleteMath,
+    required bool detectCurrency,
     required bool sanitize,
     required LatexSanitizeOptions sanitizeOptions,
   }) {
@@ -335,6 +393,18 @@ class _LatexParser {
           _addText(out, src.substring(delim.start));
         }
         break;
+      }
+
+      // A single `$...$` pair that looks like prose with currency amounts
+      // (e.g. "it costs $5 and $10") is emitted as plain text instead of math.
+      // The opening `$` is kept and scanning resumes right after it, so any
+      // genuine math later in the string is still detected.
+      if (detectCurrency &&
+          delim.isSingleDollar &&
+          !_isMathDollar(src, delim.start, closeAt)) {
+        _addText(out, src.substring(cursor, delim.start + 1));
+        cursor = delim.start + 1;
+        continue;
       }
 
       if (delim.start > cursor) {
@@ -406,4 +476,32 @@ class _LatexParser {
     }
     return slashes.isOdd;
   }
+
+  /// Heuristic deciding whether a single-`$` pair is math rather than two
+  /// currency markers. [open] is the index of the opening `$`, [close] the
+  /// index of the closing `$`.
+  ///
+  /// Modelled on the pandoc rule: the opening `$` must be followed by a
+  /// non-space, the closing `$` must be preceded by a non-space, and the
+  /// closing `$` must not be directly followed by a digit (which would signal
+  /// a second amount, as in `$5 and $10`).
+  static bool _isMathDollar(String src, int open, int close) {
+    final afterOpen = open + 1;
+    if (afterOpen >= src.length || _isSpace(src.codeUnitAt(afterOpen))) {
+      return false;
+    }
+    final beforeClose = close - 1;
+    if (beforeClose <= open || _isSpace(src.codeUnitAt(beforeClose))) {
+      return false;
+    }
+    final afterClose = close + 1;
+    if (afterClose < src.length && _isDigit(src.codeUnitAt(afterClose))) {
+      return false;
+    }
+    return true;
+  }
+
+  static bool _isSpace(int c) => c == 0x20 || c == 0x09 || c == 0x0a || c == 0x0d;
+
+  static bool _isDigit(int c) => c >= 0x30 && c <= 0x39;
 }

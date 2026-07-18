@@ -1,3 +1,24 @@
+## 2.1.0 - 2026-06-30
+
+### Added
+- **Unicode math conversion** in the sanitizer: literal symbols such as `×`,
+  `÷`, `≤`, `≥`, `π`, `√`, `∑`, `→` and the Greek alphabet are converted to
+  their LaTeX commands (`\times`, `\le`, `\pi`, …). Controlled by the new
+  `LatexSanitizeOptions.convertUnicodeMath` flag (on by default).
+- **Currency detection**: a single `$...$` pair is only treated as math when it
+  looks like math, so text like `it costs $5 and $10` no longer renders as a
+  formula. New `SmartLatexText.detectCurrency` flag (on by default).
+- **Accessibility**: rendered formulas now expose a spoken `Semantics` label.
+  New top-level `latexToSpeech()` converts LaTeX to a readable phrase
+  (`\frac{a}{b}` → "a over b"); `SmartMath.semanticLabel` overrides it.
+- **Copy & export**: `SmartLatexText.copyableMath` / `SmartMath.copyable`
+  long-press to copy a formula's LaTeX, and the new `captureLatexPng()` utility
+  (with `SmartMath.boundaryKey`) renders a formula to PNG bytes for sharing.
+
+### Notes
+- `detectCurrency` and `convertUnicodeMath` default to on; pass the
+  corresponding flag to restore the previous behaviour.
+
 ## 2.0.2 - 2026-06-30
 
 ### Fixed
